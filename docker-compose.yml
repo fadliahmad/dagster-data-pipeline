@@ -1,0 +1,58 @@
+name: dagster-media
+
+services:
+  seaweedfs:
+    image: chrislusf/seaweedfs:4.59
+    environment:
+      AWS_ACCESS_KEY_ID: ${S3_ACCESS_KEY:?set S3_ACCESS_KEY in .env}
+      AWS_SECRET_ACCESS_KEY: ${S3_SECRET_KEY:?set S3_SECRET_KEY in .env}
+      S3_BUCKET: media-lake
+    # Local only: the file browser has no login. The ports differ from the Bruin
+    # project (8333 and 8888), so both can run at the same time.
+    ports:
+      - "127.0.0.1:8334:8333" # S3 API
+      - "127.0.0.1:8889:8888" # File browser
+    volumes:
+      - lake:/data
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8333/healthz"]
+      interval: 3s
+      timeout: 3s
+      retries: 30
+    restart: unless-stopped
+
+  dagster:
+    build: .
+    image: dagster-media
+    init: true
+    depends_on:
+      seaweedfs:
+        condition: service_healthy
+    environment:
+      PGHOST: ${PGHOST:?set PGHOST in .env}
+      PGDATABASE: ${PGDATABASE:?set PGDATABASE in .env}
+      PGUSER: ${PGUSER:?set PGUSER in .env}
+      PGPASSWORD: ${PGPASSWORD:?set PGPASSWORD in .env}
+      PGSSLMODE: ${PGSSLMODE:-require}
+      S3_ENDPOINT: seaweedfs:8333
+      S3_ACCESS_KEY: ${S3_ACCESS_KEY}
+      S3_SECRET_KEY: ${S3_SECRET_KEY}
+    # Local only: the Dagster UI has no login.
+    ports:
+      - "127.0.0.1:3000:3000"
+    volumes:
+      - ./media_pipeline:/app/media_pipeline:ro
+      - ./tests:/app/tests:ro
+      - warehouse:/warehouse
+      - dagster:/dagster
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:3000/server_info')"]
+      interval: 5s
+      timeout: 5s
+      retries: 30
+    restart: unless-stopped
+
+volumes:
+  lake:
+  warehouse:
+  dagster:
